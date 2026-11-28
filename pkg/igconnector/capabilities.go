@@ -54,11 +54,11 @@ func (ic *IGConnector) GetCapabilities() *bridgev2.NetworkGeneralCapabilities {
 }
 
 func (ic *IGConnector) GetBridgeInfoVersion() (info, caps int) {
-	return 1, 21
+	return 1, 22
 }
 
 const MaxTextLength = 1000
-const MaxFileSize = 25 * 1000 * 1000
+const MaxFileSize = mediadl.MaxInstagramUploadSize
 
 func supportedIfFFmpeg() event.CapabilitySupportLevel {
 	if ffmpeg.Supported() {
@@ -68,7 +68,7 @@ func supportedIfFFmpeg() event.CapabilitySupportLevel {
 }
 
 func capID() string {
-	base := "fi.mau.instagram.capabilities.2026_11_27"
+	base := "fi.mau.instagram.capabilities.2026_11_28"
 	if ffmpeg.Supported() {
 		return base + "+ffmpeg"
 	}
@@ -112,6 +112,7 @@ var igCaps = &event.RoomFeatures{
 				"audio/mpeg": event.CapLevelFullySupported,
 				"audio/mp4":  event.CapLevelFullySupported,
 				"audio/wav":  event.CapLevelFullySupported,
+				"audio/webm": supportedIfFFmpeg(),
 			},
 			Caption: event.CapLevelDropped,
 			MaxSize: MaxFileSize,
@@ -135,8 +136,9 @@ var igCaps = &event.RoomFeatures{
 		},
 		event.CapMsgVoice: {
 			MimeTypes: map[string]event.CapabilitySupportLevel{
-				"audio/mp4": event.CapLevelFullySupported,
-				"audio/ogg": supportedIfFFmpeg(),
+				"audio/mp4":  event.CapLevelFullySupported,
+				"audio/ogg":  supportedIfFFmpeg(),
+				"audio/webm": supportedIfFFmpeg(),
 			},
 			Caption: event.CapLevelDropped,
 			MaxSize: MaxFileSize,

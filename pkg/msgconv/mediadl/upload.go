@@ -25,10 +25,13 @@ import (
 	"fmt"
 	"image/gif"
 	"math"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -165,6 +168,33 @@ func makeRUploadWaveformData(waveform []byte, duration int) *httpclient.Waveform
 	return waveformData
 }
 
+const MaxInstagramUploadSize = 25 * 1000 * 1000
+
+func transcodeInstagramWebMAudio(ctx context.Context, media *httpclient.MercuryUploadMedia) error {
+	mediaType, _, _ := mime.ParseMediaType(media.MimeType)
+	if mediaType != "audio/webm" {
+		return nil
+	} else if len(media.MediaData) > MaxInstagramUploadSize {
+		return bridgev2.ErrMediaTooLarge
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	converted, err := ffmpeg.ConvertBytes(ctx, media.MediaData, ".m4a",
+		[]string{"-protocol_whitelist", "file", "-f", "matroska"},
+		[]string{"-map", "0:a:0", "-map_metadata", "-1", "-c:a", "aac", "-fs", strconv.Itoa(MaxInstagramUploadSize + 1)},
+		mediaType,
+	)
+	if err != nil {
+		return fmt.Errorf("%w (Instagram WebM audio): %w", bridgev2.ErrMediaConvertFailed, err)
+	} else if len(converted) > MaxInstagramUploadSize {
+		return bridgev2.ErrMediaTooLarge
+	}
+	media.MediaData = converted
+	media.MimeType = "audio/mp4"
+	media.Filename = strings.TrimSuffix(media.Filename, filepath.Ext(media.Filename)) + ".m4a"
+	return nil
+}
+
 func ReuploadFileToMeta(
 	ctx context.Context,
 	client *httpclient.HTTPClient,
@@ -218,6 +248,12 @@ func ReuploadFileToMeta(
 		WaveformData: waveformData,
 	}
 	if client.GetPlatform() == types.Instagram {
+		if content.MsgType == event.MsgAudio {
+			err = transcodeInstagramWebMAudio(ctx, media)
+			if err != nil {
+				return 0, err
+			}
+		}
 		ruploadMedia := *media
 		if waveformData != nil {
 			ruploadMedia.WaveformData = makeRUploadWaveformData(waveform, duration)
@@ -226,8 +262,8 @@ func ReuploadFileToMeta(
 		if err == nil {
 			zerolog.Ctx(ctx).Debug().
 				Int64("media_id", mediaID).
-				Str("mime_type", mime).
-				Int("size", len(data)).
+				Str("mime_type", media.MimeType).
+				Int("size", len(media.MediaData)).
 				Bool("is_voice_clip", isVoice).
 				Msg("Uploaded attachment via rupload")
 			return mediaID, nil
@@ -237,8 +273,8 @@ func ReuploadFileToMeta(
 	resp, err := client.SendMercuryUploadRequest(ctx, threadID, media)
 	if err != nil {
 		zerolog.Ctx(ctx).Debug().
-			Str("file_name", fileName).
-			Str("mime_type", mime).
+			Str("file_name", media.Filename).
+			Str("mime_type", media.MimeType).
 			Bool("is_voice_clip", isVoice).
 			Msg("Failed upload metadata")
 		return 0, fmt.Errorf("%w: %w", bridgev2.ErrMediaReuploadFailed, err)
